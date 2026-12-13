@@ -1,0 +1,298 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Todo App</title>
+<style>
+  :root { --bg:#f4f6fb; --card:#fff; --text:#1f2937; --muted:#6b7280; --primary:#4f46e5; --danger:#dc2626; --ok:#16a34a; --border:#e5e7eb; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:system-ui,-apple-system,Segoe UI,Roboto,sans-serif; background:var(--bg); color:var(--text); }
+  .wrap { max-width:900px; margin:0 auto; padding:20px; }
+  .card { background:var(--card); border:1px solid var(--border); border-radius:12px; padding:20px; margin-bottom:16px; }
+  h1,h2,h3 { margin:0 0 12px; }
+  input, textarea, select { width:100%; padding:10px; border:1px solid var(--border); border-radius:8px; font:inherit; margin-bottom:10px; }
+  button { background:var(--primary); color:#fff; border:0; padding:9px 14px; border-radius:8px; cursor:pointer; font:inherit; }
+  button.secondary { background:#e5e7eb; color:var(--text); }
+  button.danger { background:var(--danger); }
+  .row { display:flex; gap:10px; align-items:center; flex-wrap:wrap; }
+  .spread { justify-content:space-between; }
+  .task { border:1px solid var(--border); border-radius:10px; padding:12px; margin-bottom:10px; }
+  .task.done .title { text-decoration:line-through; color:var(--muted); }
+  .title { font-weight:600; }
+  .meta { font-size:13px; color:var(--muted); margin-top:4px; }
+  .badge { font-size:12px; padding:2px 8px; border-radius:999px; background:#eef2ff; color:var(--primary); }
+  .badge.admin { background:#fef3c7; color:#92400e; }
+  .error { color:var(--danger); margin:8px 0; min-height:20px; }
+  table { width:100%; border-collapse:collapse; }
+  th, td { text-align:left; padding:8px; border-bottom:1px solid var(--border); font-size:14px; }
+  .hidden { display:none; }
+  .tabs button { margin-right:6px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+
+  <!-- Login / Register -->
+  <div id="authView" class="card" style="max-width:380px;margin:60px auto;">
+    <h2 id="authTitle">Login</h2>
+    <input id="username" placeholder="Username">
+    <input id="password" type="password" placeholder="Password">
+    <div class="error" id="authError"></div>
+    <div class="row">
+      <button id="authBtn">Login</button>
+      <button class="secondary" id="toggleAuth">Naya account banao</button>
+    </div>
+  </div>
+
+  <!-- App -->
+  <div id="appView" class="hidden">
+    <div class="card row spread">
+      <div>
+        <h2 style="margin:0">Todo App</h2>
+        <span id="whoami" class="meta"></span>
+      </div>
+      <button class="secondary" id="logoutBtn">Logout</button>
+    </div>
+
+    <div class="card">
+      <h3>Naya Task</h3>
+      <input id="taskTitle" placeholder="Task title">
+      <textarea id="taskDesc" rows="2" placeholder="Description (optional)"></textarea>
+      <div id="assignBox" class="hidden">
+        <label class="meta">Kisko assign karna hai?</label>
+        <select id="assignTo"></select>
+      </div>
+      <button id="addTaskBtn">Add Task</button>
+      <div class="error" id="taskError"></div>
+    </div>
+
+    <div class="card">
+      <div class="row spread">
+        <h3 id="listTitle" style="margin:0">Tasks</h3>
+        <select id="filter" style="width:auto;margin:0">
+          <option value="">All</option>
+          <option value="pending">Pending</option>
+          <option value="in_progress">In progress</option>
+          <option value="done">Done</option>
+        </select>
+      </div>
+      <div id="taskList" style="margin-top:12px"></div>
+    </div>
+
+    <div id="adminPanel" class="card hidden">
+      <h3>Admin: Users</h3>
+      <table>
+        <thead><tr><th>ID</th><th>Username</th><th>Role</th><th>Tasks</th><th></th></tr></thead>
+        <tbody id="userTable"></tbody>
+      </table>
+    </div>
+  </div>
+</div>
+
+<script>
+let token = localStorage.getItem("token");
+let me = null;
+let registerMode = false;
+let allTasks = [];
+
+const $ = (id) => document.getElementById(id);
+
+async function api(path, method = "GET", body = null) {
+  const res = await fetch("/api" + path, {
+    method,
+    headers: { "Content-Type": "application/json", ...(token ? { Authorization: "Bearer " + token } : {}) },
+    body: body ? JSON.stringify(body) : null,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    let msg = data.detail || "Error";
+    if (Array.isArray(msg)) msg = msg.map(m => m.msg).join(", ");
+    throw new Error(msg);
+  }
+  return data;
+}
+
+// ---------- Auth ----------
+$("toggleAuth").onclick = () => {
+  registerMode = !registerMode;
+  $("authTitle").textContent = registerMode ? "Register" : "Login";
+  $("authBtn").textContent = registerMode ? "Register" : "Login";
+  $("toggleAuth").textContent = registerMode ? "Login par jao" : "Naya account banao";
+  $("authError").textContent = "";
+};
+
+$("authBtn").onclick = async () => {
+  $("authError").textContent = "";
+  const creds = { username: $("username").value.trim(), password: $("password").value };
+  try {
+    if (registerMode) {
+      await api("/register", "POST", creds);
+      $("toggleAuth").click();
+      $("authError").style.color = "var(--ok)";
+      $("authError").textContent = "Registered! Ab login karo.";
+      return;
+    }
+    $("authError").style.color = "";
+    const data = await api("/login", "POST", creds);
+    token = data.token;
+    localStorage.setItem("token", token);
+    await startApp();
+  } catch (e) {
+    $("authError").style.color = "";
+    $("authError").textContent = e.message;
+  }
+};
+
+$("logoutBtn").onclick = () => {
+  localStorage.removeItem("token");
+  token = null; me = null;
+  $("appView").classList.add("hidden");
+  $("authView").classList.remove("hidden");
+};
+
+// ---------- App ----------
+async function startApp() {
+  try {
+    me = await api("/me");
+  } catch {
+    $("logoutBtn").click();
+    return;
+  }
+  $("authView").classList.add("hidden");
+  $("appView").classList.remove("hidden");
+
+  $("whoami").textContent = "";
+  const name = document.createElement("span");
+  name.textContent = me.username + " ";
+  const badge = document.createElement("span");
+  badge.className = "badge" + (me.role === "admin" ? " admin" : "");
+  badge.textContent = me.role;
+  $("whoami").append(name, badge);
+
+  const isAdmin = me.role === "admin";
+  $("assignBox").classList.toggle("hidden", !isAdmin);
+  $("adminPanel").classList.toggle("hidden", !isAdmin);
+  $("listTitle").textContent = isAdmin ? "Saare Tasks (Admin)" : "Mere Tasks";
+
+  if (isAdmin) await loadUsers();
+  await loadTasks();
+}
+
+async function loadUsers() {
+  const users = await api("/users");
+  const sel = $("assignTo");
+  sel.innerHTML = "";
+  users.forEach(u => {
+    const o = document.createElement("option");
+    o.value = u.id;
+    o.textContent = u.username + (u.id === me.id ? " (me)" : "");
+    if (u.id === me.id) o.selected = true;
+    sel.appendChild(o);
+  });
+
+  const tbody = $("userTable");
+  tbody.innerHTML = "";
+  users.forEach(u => {
+    const tr = document.createElement("tr");
+    [u.id, u.username, u.role, u.total_tasks].forEach(v => {
+      const td = document.createElement("td");
+      td.textContent = v;
+      tr.appendChild(td);
+    });
+    const td = document.createElement("td");
+    if (u.id !== me.id) {
+      const b = document.createElement("button");
+      b.className = "danger";
+      b.textContent = "Delete";
+      b.onclick = async () => {
+        if (!confirm("User " + u.username + " aur uske saare tasks delete honge. Pakka?")) return;
+        await api("/users/" + u.id, "DELETE");
+        await loadUsers(); await loadTasks();
+      };
+      td.appendChild(b);
+    }
+    tr.appendChild(td);
+    tbody.appendChild(tr);
+  });
+}
+
+async function loadTasks() {
+  allTasks = await api("/tasks");
+  renderTasks();
+}
+
+function renderTasks() {
+  const list = $("taskList");
+  list.innerHTML = "";
+  const f = $("filter").value;
+  const tasks = allTasks.filter(t => !f || t.status === f);
+  if (!tasks.length) {
+    list.textContent = "Koi task nahi hai.";
+    return;
+  }
+  tasks.forEach(t => {
+    const div = document.createElement("div");
+    div.className = "task" + (t.status === "done" ? " done" : "");
+
+    const top = document.createElement("div");
+    top.className = "row spread";
+    const title = document.createElement("div");
+    title.className = "title";
+    title.textContent = t.title;
+
+    const actions = document.createElement("div");
+    actions.className = "row";
+    const sel = document.createElement("select");
+    sel.style.cssText = "width:auto;margin:0";
+    [["pending","Pending"],["in_progress","In progress"],["done","Done"]].forEach(([v, l]) => {
+      const o = document.createElement("option");
+      o.value = v; o.textContent = l;
+      if (v === t.status) o.selected = true;
+      sel.appendChild(o);
+    });
+    sel.onchange = async () => { await api("/tasks/" + t.id, "PUT", { status: sel.value }); loadTasks(); };
+
+    const del = document.createElement("button");
+    del.className = "danger";
+    del.textContent = "Delete";
+    del.onclick = async () => {
+      if (!confirm("Ye task delete karna hai?")) return;
+      await api("/tasks/" + t.id, "DELETE");
+      loadTasks();
+    };
+    actions.append(sel, del);
+    top.append(title, actions);
+
+    const desc = document.createElement("div");
+    desc.textContent = t.description || "";
+    const meta = document.createElement("div");
+    meta.className = "meta";
+    meta.textContent = (me.role === "admin" ? "Owner: " + t.owner + " • " : "") + t.created_at;
+
+    div.append(top, desc, meta);
+    list.appendChild(div);
+  });
+}
+
+$("filter").onchange = renderTasks;
+
+$("addTaskBtn").onclick = async () => {
+  $("taskError").textContent = "";
+  const body = { title: $("taskTitle").value.trim(), description: $("taskDesc").value.trim() };
+  if (me.role === "admin") body.user_id = parseInt($("assignTo").value);
+  if (!body.title) { $("taskError").textContent = "Title likho"; return; }
+  try {
+    await api("/tasks", "POST", body);
+    $("taskTitle").value = ""; $("taskDesc").value = "";
+    await loadTasks();
+    if (me.role === "admin") await loadUsers();
+  } catch (e) {
+    $("taskError").textContent = e.message;
+  }
+};
+
+if (token) startApp();
+</script>
+</body>
+</html>
